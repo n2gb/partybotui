@@ -14,6 +14,7 @@ local PartyBotUI_BotProfessions = {}
 local PartyBotUI_ProfessionRequests = {}
 local PartyBotUI_PendingGivebacks = {}
 local PartyBotUI_PendingBotBagUpgrade = nil
+local PartyBotUI_DraggingBotItem = nil
 local PartyBotUI_SelectedBot = 1
 
 local function PartyBotUI_SetPendingBotBagUpgrade(pending)
@@ -1525,15 +1526,96 @@ function PartyBotUI_OnBagSlotEnter(button)
     end
 end
 
+local function PartyBotUI_GetDragCursor()
+    if PartyBotDragCursor then return PartyBotDragCursor end
+    local f = CreateFrame("Frame", "PartyBotDragCursor", UIParent)
+    f:SetWidth(34)
+    f:SetHeight(34)
+    f:SetFrameStrata("TOOLTIP")
+    f:EnableMouse(false)
+    local tex = f:CreateTexture(nil, "OVERLAY")
+    tex:SetAllPoints(f)
+    tex:SetAlpha(0.85)
+    f.icon = tex
+    f.hoverTabTime = 0
+    f:SetScript("OnUpdate", function()
+        local x, y = GetCursorPosition()
+        local scale = UIParent:GetEffectiveScale()
+        if scale and scale > 0 then
+            this:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+        end
+        if PartyBotUI_DraggingBotItem and not PartyBotUI_DraggingBotItem.isBag then
+            local focus = GetMouseFocus()
+            if focus == PartyBotMainFrameTab2 and PartyBotUI_CurrentTab ~= 2 then
+                this.hoverTabTime = (this.hoverTabTime or 0) + arg1
+                if this.hoverTabTime >= 0.15 then
+                    this.hoverTabTime = 0
+                    PartyBotUI_SelectTab(2)
+                end
+            else
+                this.hoverTabTime = 0
+            end
+        end
+    end)
+    f:Hide()
+    return f
+end
+
 function PartyBotUI_OnBagSlotDragStart(button)
     if not button or not button.itemLink then return end
     local currentBot = PartyBotUI_ActiveBots[PartyBotUI_SelectedBot]
     if not currentBot then return end
 
-    local _, _, _, _, _, _, _, equipLoc = GetItemInfo(button.itemLink)
-    if equipLoc == "INVTYPE_BAG" or equipLoc == "INVTYPE_QUIVER" then
+    local _, _, _, _, _, _, _, equipLoc, iconTex = GetItemInfo(button.itemLink)
+    local isBag = (equipLoc == "INVTYPE_BAG" or equipLoc == "INVTYPE_QUIVER")
+    PartyBotUI_DraggingBotItem = {
+        botName = currentBot.name,
+        unit = currentBot.unit,
+        link = button.itemLink,
+        equipLoc = equipLoc,
+        isBag = isBag
+    }
+    if isBag then
         PartyBotUI_SetPendingBotBagUpgrade({botName = currentBot.name, link = button.itemLink})
-        DEFAULT_CHAT_FRAME:AddMessage("|cff00ff00PartyBot:|r Drop or click a bag slot (1-4) below to equip " .. button.itemLink .. ".")
+    end
+
+    local icon = getglobal(button:GetName() .. "Icon")
+    local cursor = PartyBotUI_GetDragCursor()
+    cursor.icon:SetTexture((icon and icon:GetTexture()) or iconTex or "Interface\\Icons\\INV_Misc_QuestionMark")
+    cursor.hoverTabTime = 0
+    cursor:Show()
+end
+
+function PartyBotUI_OnBagSlotDragStop(button)
+    if PartyBotDragCursor then
+        PartyBotDragCursor:Hide()
+    end
+    local drag = PartyBotUI_DraggingBotItem
+    PartyBotUI_DraggingBotItem = nil
+    if not drag then return end
+
+    local target = GetMouseFocus()
+    if not target then return end
+
+    if target.bagNum and target.bagNum >= 1 and target.bagNum <= 4 then
+        PartyBotUI_SetPendingBotBagUpgrade(nil)
+        TargetUnit(drag.unit)
+        PartyBotUI_Command(string.format("bagupgrade %s %d bot %s", drag.botName, target.bagNum, drag.link))
+        return
+    end
+
+    if target.slotId then
+        TargetUnit(drag.unit)
+        PartyBotUI_Command(string.format("equip %s %d %s", drag.botName, target.slotId, drag.link))
+        PlaySound("ITEM_ARMOR_EQUIP")
+        return
+    end
+
+    if target == PartyBotMainFrameTab2 and not drag.isBag then
+        TargetUnit(drag.unit)
+        PartyBotUI_Command(string.format("equip %s %s", drag.botName, drag.link))
+        PlaySound("ITEM_ARMOR_EQUIP")
+        return
     end
 end
 

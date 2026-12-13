@@ -123,6 +123,9 @@
             <OnDragStart>
                 PartyBotUI_OnBagSlotDragStart(this);
             </OnDragStart>
+            <OnDragStop>
+                PartyBotUI_OnBagSlotDragStop(this);
+            </OnDragStop>
         </Scripts>
     </Button>
 
