@@ -15,6 +15,35 @@ local PartyBotUI_ProfessionRequests = {}
 local PartyBotUI_PendingGivebacks = {}
 local PartyBotUI_PendingBotBagUpgrade = nil
 local PartyBotUI_SelectedBot = 1
+
+local function PartyBotUI_SetPendingBotBagUpgrade(pending)
+    PartyBotUI_PendingBotBagUpgrade = pending
+    for bagNum = 1, 4 do
+        local border = getglobal("PBBagIconBtn" .. bagNum .. "Border")
+        if border then
+            if pending then
+                border:SetVertexColor(1, 0.82, 0)
+                border:Show()
+            else
+                border:Hide()
+            end
+        end
+    end
+end
+
+function PartyBotUI_UpdateDockStatus()
+    if PartyBotDockCountText then
+        PartyBotDockCountText:SetText(string.format("Bots: %d/4", table.getn(PartyBotUI_ActiveBots)))
+    end
+    if PartyBotDockTargetText then
+        local targetName = UnitName("target")
+        if targetName and targetName ~= UNKNOWNOBJECT and targetName ~= "" and UnitInParty("target") then
+            PartyBotDockTargetText:SetText("Target: |cff00ff00" .. targetName .. "|r")
+        else
+            PartyBotDockTargetText:SetText("Target: |cff999999None|r")
+        end
+    end
+end
 local PartyBotUI_CurrentTab = 1
 local PartyBotUI_AOEState = false
 local PartyBotUI_PendingInspect = nil
@@ -182,6 +211,7 @@ function PartyBotUI_ToggleDock()
         PartyBotDockFrame:Hide()
     else
         PartyBotDockFrame:Show()
+        PartyBotUI_UpdateDockStatus()
     end
     if PBRosterDockBtn then
         PBRosterDockBtn:SetText(PartyBotDockFrame:IsShown() and "Hide Dock" or "Show Dock")
@@ -213,10 +243,8 @@ function PartyBotUI_UpdateRoster()
         end
     end
 
-    -- Update Dock counter
-    if PartyBotDockCountText then
-        PartyBotDockCountText:SetText(string.format("Bots: %d/4", table.getn(PartyBotUI_ActiveBots)))
-    end
+    -- Update Dock status
+    PartyBotUI_UpdateDockStatus()
 
     -- Trigger inspect for active bots
     for idx, bot in ipairs(PartyBotUI_ActiveBots) do
@@ -558,7 +586,7 @@ function PartyBotUI_SelectTab(tabIndex, focusNotes)
     PartyBotUI_UpdateNavButtons(tabIndex)
     PartyBotMainFrame:SetWidth(tabIndex == 3 and 700 or 530)
     PartyBotMainFrame:SetHeight(tabIndex == 3 and 710 or 550)
-    if tabIndex ~= 3 then PartyBotUI_PendingBotBagUpgrade = nil end
+    if tabIndex ~= 3 then PartyBotUI_SetPendingBotBagUpgrade(nil) end
 
     PartyBotRosterTabFrame:Hide()
     PartyBotSheetTabFrame:Hide()
@@ -712,7 +740,7 @@ function PartyBotUI_RenderRoster()
             entry.btn.botIndex = i
             entry.btn:SetScript("OnClick", function()
                 PartyBotUI_SelectedBot = this.botIndex
-                PartyBotUI_PendingBotBagUpgrade = nil
+                PartyBotUI_SetPendingBotBagUpgrade(nil)
                 PartyBotUI_SelectTab(2) -- Switch to character sheet
             end)
             entry.remBtn:Show()
@@ -1159,7 +1187,7 @@ function PartyBotUI_RenderBags()
             tab.botIndex = i
             tab:SetScript("OnClick", function()
                 PartyBotUI_SelectedBot = this.botIndex
-                PartyBotUI_PendingBotBagUpgrade = nil
+                PartyBotUI_SetPendingBotBagUpgrade(nil)
                 local b = PartyBotUI_ActiveBots[this.botIndex]
                 if b then
                     TargetUnit(b.unit)
@@ -1221,16 +1249,16 @@ function PartyBotUI_RenderBags()
                 end
                 GameTooltip:Show()
             end)
-            bagBtn:SetScript("OnClick", function()
-                if this.bagNum == 0 then return end
+            local function HandleBagIconDropOrClick(bagBtn)
+                if bagBtn.bagNum == 0 then return end
                 local currentBot = PartyBotUI_ActiveBots[PartyBotUI_SelectedBot]
                 if not currentBot then return end
                 if PartyBotUI_PendingBotBagUpgrade and not CursorHasItem() then
                     local pending = PartyBotUI_PendingBotBagUpgrade
-                    PartyBotUI_PendingBotBagUpgrade = nil
+                    PartyBotUI_SetPendingBotBagUpgrade(nil)
                     if pending.botName ~= currentBot.name then return end
                     TargetUnit(currentBot.unit)
-                    PartyBotUI_Command(string.format("bagupgrade %s %d bot %s", currentBot.name, this.bagNum, pending.link))
+                    PartyBotUI_Command(string.format("bagupgrade %s %d bot %s", currentBot.name, bagBtn.bagNum, pending.link))
                     return
                 end
                 if not CursorHasItem() or not PartyBotUI_CursorItem or not PartyBotUI_CursorItem.link then return end
@@ -1247,8 +1275,10 @@ function PartyBotUI_RenderBags()
                 PartyBotUI_CursorItem = nil
 
                 TargetUnit(currentBot.unit)
-                PartyBotUI_Command(string.format("bagupgrade %s %d %s", currentBot.name, this.bagNum, itemLink))
-            end)
+                PartyBotUI_Command(string.format("bagupgrade %s %d %s", currentBot.name, bagBtn.bagNum, itemLink))
+            end
+            bagBtn:SetScript("OnClick", function() HandleBagIconDropOrClick(this) end)
+            bagBtn:SetScript("OnReceiveDrag", function() HandleBagIconDropOrClick(this) end)
             frame.bagIcons[bagNum] = bagBtn
         end
 
@@ -1486,12 +1516,24 @@ function PartyBotUI_OnBagSlotEnter(button)
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("|cff00ff00Left-Click: Retrieve into your bags|r", 0.8, 0.8, 0.8)
         GameTooltip:AddLine("|cffffd200Right-Click: Equip on this bot|r", 0.8, 0.8, 0.8)
-        GameTooltip:AddLine("|cffffd200Bag: Right-Click, then choose a bag slot below|r", 0.8, 0.8, 0.8)
+        GameTooltip:AddLine("|cffffd200Bag: Drag or Right-Click, then drop/click a bag slot below|r", 0.8, 0.8, 0.8)
         GameTooltip:Show()
     else
         GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
         GameTooltip:SetText("Empty slot", 1, 1, 1)
         GameTooltip:Show()
+    end
+end
+
+function PartyBotUI_OnBagSlotDragStart(button)
+    if not button or not button.itemLink then return end
+    local currentBot = PartyBotUI_ActiveBots[PartyBotUI_SelectedBot]
+    if not currentBot then return end
+
+    local _, _, _, _, _, _, _, equipLoc = GetItemInfo(button.itemLink)
+    if equipLoc == "INVTYPE_BAG" or equipLoc == "INVTYPE_QUIVER" then
+        PartyBotUI_SetPendingBotBagUpgrade({botName = currentBot.name, link = button.itemLink})
+        DEFAULT_CHAT_FRAME:AddMessage("|cff00ff00PartyBot:|r Drop or click a bag slot (1-4) below to equip " .. button.itemLink .. ".")
     end
 end
 
@@ -1503,7 +1545,8 @@ function PartyBotUI_OnBagSlotClick(button, mouseBtn)
     if mouseBtn == "RightButton" then
         local _, _, _, _, _, _, _, equipLoc = GetItemInfo(button.itemLink)
         if equipLoc == "INVTYPE_BAG" or equipLoc == "INVTYPE_QUIVER" or IsShiftKeyDown() then
-            PartyBotUI_PendingBotBagUpgrade = {botName = currentBot.name, link = button.itemLink}
+            PartyBotUI_SetPendingBotBagUpgrade({botName = currentBot.name, link = button.itemLink})
+            DEFAULT_CHAT_FRAME:AddMessage("|cff00ff00PartyBot:|r Click a bag slot (1-4) below to equip " .. button.itemLink .. ".")
             return
         end
         TargetUnit(currentBot.unit)
@@ -1533,13 +1576,13 @@ function PartyBotUI_InitDock()
     local function MakeButton(name, label, width, x, y, parent, onClick, tip)
         local button = CreateFrame("Button", name, parent, "UIPanelButtonTemplate")
         button:SetWidth(width)
-        button:SetHeight(24)
+        button:SetHeight(22)
         button:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
         button:SetText(label)
         button:SetScript("OnClick", onClick)
         if tip then
             button:SetScript("OnEnter", function()
-                GameTooltip:SetOwner(this, "ANCHOR_RIGHT")
+                GameTooltip:SetOwner(this, "ANCHOR_BOTTOM")
                 GameTooltip:SetText(tip)
                 GameTooltip:Show()
             end)
@@ -1548,17 +1591,67 @@ function PartyBotUI_InitDock()
         return x + width + 4
     end
 
+    -- Header bar: Title, Bot count, Target indicator, Roster & Close buttons
+    local title = dock:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    title:SetPoint("TOPLEFT", dock, "TOPLEFT", 12, -8)
+    title:SetText("|cffffd200PartyBot Dock|r")
+
+    local countText = dock:CreateFontString("PartyBotDockCountText", "ARTWORK", "GameFontNormalSmall")
+    countText:SetPoint("LEFT", title, "RIGHT", 12, 0)
+    countText:SetText("Bots: 0/4")
+
+    local targetText = dock:CreateFontString("PartyBotDockTargetText", "ARTWORK", "GameFontNormalSmall")
+    targetText:SetPoint("LEFT", countText, "RIGHT", 14, 0)
+    targetText:SetText("Target: |cff999999None|r")
+
+    local closeBtn = CreateFrame("Button", "PartyBotDockCloseBtn", dock, "UIPanelButtonTemplate")
+    closeBtn:SetWidth(20)
+    closeBtn:SetHeight(18)
+    closeBtn:SetPoint("TOPRIGHT", dock, "TOPRIGHT", -8, -6)
+    closeBtn:SetText("x")
+    closeBtn:SetScript("OnClick", PartyBotUI_ToggleDock)
+    closeBtn:SetScript("OnEnter", function()
+        GameTooltip:SetOwner(this, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Hide Tactical Dock")
+        GameTooltip:Show()
+    end)
+    closeBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    local rosterBtn = CreateFrame("Button", "PartyBotDockOpenBtn", dock, "UIPanelButtonTemplate")
+    rosterBtn:SetWidth(64)
+    rosterBtn:SetHeight(18)
+    rosterBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
+    rosterBtn:SetText("Roster")
+    rosterBtn:SetScript("OnClick", PartyBotUI_ToggleMain)
+    rosterBtn:SetScript("OnEnter", function()
+        GameTooltip:SetOwner(this, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Open PartyBot Manager")
+        GameTooltip:Show()
+    end)
+    rosterBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    local divider = dock:CreateTexture(nil, "ARTWORK")
+    divider:SetHeight(1)
+    divider:SetPoint("TOPLEFT", dock, "TOPLEFT", 10, -26)
+    divider:SetPoint("TOPRIGHT", dock, "TOPRIGHT", -10, -26)
+    divider:SetTexture(0.35, 0.35, 0.45, 0.6)
+
+    -- Styled Raid Mark Picker Popup
     local popup = CreateFrame("Frame", "PartyBotDockMarkPicker", dock)
-    popup:SetWidth(350)
-    popup:SetHeight(44)
-    popup:SetPoint("TOPLEFT", dock, "BOTTOMLEFT", 220, -2)
+    popup:SetWidth(354)
+    popup:SetHeight(42)
+    popup:SetPoint("TOPRIGHT", dock, "BOTTOMRIGHT", -10, -2)
     popup:SetFrameLevel(dock:GetFrameLevel() + 5)
-    local background = popup:CreateTexture(nil, "BACKGROUND")
-    background:SetAllPoints(popup)
-    background:SetTexture(0, 0, 0)
-    background:SetAlpha(0.9)
+    popup:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 14, edgeSize = 14,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 }
+    })
+    popup:SetBackdropColor(0.05, 0.05, 0.08, 0.94)
+    popup:SetBackdropBorderColor(0.45, 0.45, 0.55, 0.9)
     local pickerLabel = popup:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-    pickerLabel:SetPoint("LEFT", popup, "LEFT", 7, 0)
+    pickerLabel:SetPoint("LEFT", popup, "LEFT", 8, 0)
     pickerLabel:SetText("CC:")
     popup:Hide()
 
@@ -1570,7 +1663,7 @@ function PartyBotUI_InitDock()
     }
     for i, mark in ipairs(marks) do
         local markName = mark[2]
-        MakeButton("PartyBotDockMark" .. i, mark[1], 37, 42 + (i - 1) * 38, -10,
+        MakeButton("PartyBotDockMark" .. i, mark[1], 34, 48 + (i - 1) * 37, -10,
             popup, function()
                 PartyBotUI_Command(popup.mode .. " " .. markName)
                 popup:Hide()
@@ -1587,60 +1680,72 @@ function PartyBotUI_InitDock()
         popup:Show()
     end
 
-    local commands = {
-        { "Pull", "Pull", 60, "pull", "Tank bot pulls your target" },
-        { "Attack", "Attack", 66, "attackstart", "All bots attack your target" },
-        { "Stop", "Stop", 60, "attackstop", "Stop all bot attacks" },
-        { "Regroup", "Regroup", 78, "cometome", "Call bots to your position" },
-        { "Pause", "Pause", 60, "pause", "Pause the targeted bot AI" },
-        { "Resume", "Resume", 66, "unpause", "Resume the targeted bot AI" },
-        { "AOE", "AOE", 58, "aoe_toggle", "Toggle area damage" },
-        { "TurnIn", "Turn In", 66, "turnin_all", "Bots turn in finished quests to your target\n(choose rewards in the Quests tab)" },
-        { "PickUp", "Pick Up", 64, "pickup_all", "Bots accept your quests from your targeted quest giver\n(or the nearest wanted poster when nothing is targeted)" },
-        { "Open", "PB", 50, "toggle_ui", "Open PartyBot Manager" }
+    -- Row 1: Combat | Control | Quests
+    local row1Groups = {
+        {
+            { "Pull", "Pull", 64, "pull", "Tank bot pulls your target" },
+            { "Attack", "Attack", 68, "attackstart", "All bots attack your target" },
+            { "Stop", "Stop", 60, "attackstop", "Stop all bot attacks" },
+            { "Regroup", "Regroup", 76, "cometome", "Call bots to your position" }
+        },
+        {
+            { "Pause", "Pause", 64, "pause", "Pause the targeted bot AI" },
+            { "Resume", "Resume", 68, "unpause", "Resume the targeted bot AI" },
+            { "AOE", "AOE", 58, "aoe_toggle", "Toggle area damage" }
+        },
+        {
+            { "PickUp", "Pick Up", 72, "pickup_all", "Bots accept your quests from your targeted quest giver\n(or the nearest wanted poster when nothing is targeted)" },
+            { "TurnIn", "Turn In", 72, "turnin_all", "Bots turn in finished quests to your target\n(choose rewards in the Quests tab)" }
+        }
     }
+
     local x = 12
-    for _, entry in ipairs(commands) do
-        local command = entry[4]
-        x = MakeButton("PartyBotDock" .. entry[1] .. "Btn", entry[2], entry[3], x, -8,
-            dock, function()
-                popup:Hide()
-                if command == "aoe_toggle" then
-                    PartyBotUI_ToggleAOE()
-                elseif command == "turnin_all" then
-                    PartyBotUI_TurnIn(nil)
-                elseif command == "pickup_all" then
-                    PartyBotUI_PickUp(nil)
-                elseif command == "toggle_ui" then
-                    PartyBotUI_ToggleMain()
-                else
-                    PartyBotUI_ResyncSelection()
-                    PartyBotUI_Command(command)
-                end
-            end, entry[5])
-        x = x + 10 -- Spread the remaining first-row buttons across the dock.
+    for gIdx, group in ipairs(row1Groups) do
+        for _, entry in ipairs(group) do
+            local command = entry[4]
+            x = MakeButton("PartyBotDock" .. entry[1] .. "Btn", entry[2], entry[3], x, -33,
+                dock, function()
+                    popup:Hide()
+                    if command == "aoe_toggle" then
+                        PartyBotUI_ToggleAOE()
+                    elseif command == "turnin_all" then
+                        PartyBotUI_TurnIn(nil)
+                    elseif command == "pickup_all" then
+                        PartyBotUI_PickUp(nil)
+                    else
+                        PartyBotUI_ResyncSelection()
+                        PartyBotUI_Command(command)
+                    end
+                end, entry[5])
+        end
+        if gIdx < table.getn(row1Groups) then
+            x = x + 12
+        end
     end
 
+    -- Row 2: Roles | Raid Marks
     local roles = {
-        { "Tank", 64, "tank" }, { "Healer", 64, "healer" },
+        { "Tank", 70, "tank" }, { "Healer", 70, "healer" },
         { "DPS", 64, "dps" }, { "Melee", 74, "meleedps" },
-        { "Ranged", 74, "rangedps" }
+        { "Ranged", 76, "rangedps" }
     }
     x = 12
     for _, role in ipairs(roles) do
         local roleName = role[3]
-        x = MakeButton("PartyBotDockRole" .. role[1], role[1], role[2], x, -42,
+        x = MakeButton("PartyBotDockRole" .. role[1], role[1], role[2], x, -60,
             dock, function()
                 popup:Hide()
                 PartyBotUI_ResyncSelection()
                 PartyBotUI_Command("setrole " .. roleName)
             end, "Set the targeted PartyBot's role to " .. role[1])
     end
-    x = MakeButton("PartyBotDockCCBtn", "CC Mark", 70, x, -42, dock,
+
+    x = x + 18
+    x = MakeButton("PartyBotDockCCBtn", "CC Mark", 78, x, -60, dock,
         function() TogglePicker("ccmark") end, "Choose a crowd-control raid mark")
-    x = MakeButton("PartyBotDockFocusBtn", "Focus", 70, x, -42, dock,
+    x = MakeButton("PartyBotDockFocusBtn", "Focus", 74, x, -60, dock,
         function() TogglePicker("focusmark") end, "Choose a focus-fire raid mark")
-    MakeButton("PartyBotDockClearBtn", "Clear", 74, x, -42, dock,
+    MakeButton("PartyBotDockClearBtn", "Clear", 74, x, -60, dock,
         function()
             popup:Hide()
             PartyBotUI_Command("clearmarks")
@@ -1648,6 +1753,7 @@ function PartyBotUI_InitDock()
 
     dock:SetScript("OnHide", function() popup:Hide() end)
     dock.initialized = true
+    PartyBotUI_UpdateDockStatus()
 end
 
 function PartyBotUI_InitMinimapButton()
@@ -1660,10 +1766,18 @@ function PartyBotUI_InitMinimapButton()
     button:SetFrameLevel(Minimap:GetFrameLevel() + 8)
     button:SetText("PB")
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    button:SetScript("OnClick", PartyBotUI_OpenRoster)
+    button:SetScript("OnClick", function()
+        if IsShiftKeyDown() then
+            PartyBotUI_ToggleDock()
+        else
+            PartyBotUI_OpenRoster()
+        end
+    end)
     button:SetScript("OnEnter", function()
         GameTooltip:SetOwner(this, "ANCHOR_LEFT")
-        GameTooltip:SetText("PartyBot: open Roster (dock control inside)")
+        GameTooltip:SetText("PartyBot")
+        GameTooltip:AddLine("Click: Open PartyBot Manager", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("Shift-Click: Toggle Tactical Dock", 0.85, 0.85, 0.85)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2467,6 +2581,7 @@ eventFrame:SetScript("OnEvent", function()
         end
     elseif event == "PLAYER_TARGET_CHANGED" then
         -- A real target change tells the server the new selection.
+        PartyBotUI_UpdateDockStatus()
         PartyBotUI_SelectionDirty = false
     elseif event == "UNIT_INVENTORY_CHANGED" then
         if arg1 and string.find(arg1, "^party%d") then
